@@ -65,6 +65,8 @@ The installed files replace those of `luna-surfacemanager`:
   webOS configuration service and starts Weston. Let
   `surface-manager-daemon.service` run it as its `ExecStart`. Settings of your
   own go in `/etc/surface-manager.d/weston.ini`.
+  `/etc/surface-manager.d/weston.env` can set `WEBOS_WESTON_BACKEND=wayland` to
+  run as a window on another Wayland desktop, and `WESTON_OPTIONS`.
 - `com.webos.surfacemanager.role.json` and `com.webos.surfacemanager.service`
   let `/usr/bin/weston` own the Luna name. They must replace the files with
   the same names, because the Luna hub refuses a second role for one name.
