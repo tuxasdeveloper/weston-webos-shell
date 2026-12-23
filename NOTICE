@@ -1,0 +1,6 @@
+weston-webos-shell
+
+data/com.webos.surfacemanager.service and
+data/com.webos.surfacemanager.role.json are adapted from luna-surfacemanager
+(https://github.com/webosose/luna-surfacemanager),
+Copyright LG Electronics, Inc., licensed under the Apache License 2.0.
