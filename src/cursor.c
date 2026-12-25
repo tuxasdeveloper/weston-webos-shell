@@ -8,6 +8,11 @@
  *
  * libweston only draws what clients give it, so the arrow comes from the
  * client inside this process, see client.c.
+ *
+ * Another picture of the theme can take the place of the arrow (a setting), and
+ * a picture can be shown for a while over every app, whatever cursor the app
+ * set: a pointer that does not come from a mouse shows the user so. See
+ * setCursor in luna.c.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -39,10 +44,41 @@ struct webos_cursor {
 	struct wl_listener surface_commit;
 	struct wl_listener surface_destroy;
 	int hotspot_x, hotspot_y;
+	/* The picture in place of the arrow, and the one over every app; NULL
+	 * for the arrow and for none */
+	char *base, *over;
+	bool forced;
 
 	struct wl_protocol_logger *logger;
 	struct wl_event_source *idle;
 };
+
+static void
+update_later(struct webos_cursor *cursor);
+
+/* Puts a picture of the theme in the surface of the internal client. */
+static int
+attach_picture(struct webos_cursor *cursor, const char *name)
+{
+	struct webos_client *client = cursor->shell->client;
+	struct wl_cursor *picture;
+	struct wl_cursor_image *image;
+
+	picture = cursor->theme ? wl_cursor_theme_get_cursor(cursor->theme, name) :
+				  NULL;
+	if (!picture || !cursor->client_surface)
+		return -1;
+	image = picture->images[0];
+	cursor->hotspot_x = image->hotspot_x;
+	cursor->hotspot_y = image->hotspot_y;
+	wl_surface_attach(cursor->client_surface,
+			  wl_cursor_image_get_buffer(image), 0, 0);
+	wl_surface_damage(cursor->client_surface, 0, 0, image->width,
+			  image->height);
+	wl_surface_commit(cursor->client_surface);
+	wl_display_flush(client->display);
+	return 0;
+}
 
 /* To be called once the internal client has its globals. */
 void
@@ -50,35 +86,60 @@ webos_cursor_draw(struct webos_shell *shell)
 {
 	struct webos_cursor *cursor = shell->cursor;
 	struct webos_client *client = shell->client;
-	struct wl_cursor *arrow;
-	struct wl_cursor_image *image;
 	struct wl_region *nothing;
 
 	if (!cursor || !client->compositor || !client->shm)
 		return;
 	cursor->theme =
 		wl_cursor_theme_load(CURSOR_THEME, CURSOR_SIZE, client->shm);
-	arrow = cursor->theme ?
-			wl_cursor_theme_get_cursor(cursor->theme, "left_ptr") :
-			NULL;
-	if (!arrow) {
+	if (!cursor->theme ||
+	    !wl_cursor_theme_get_cursor(cursor->theme, "left_ptr")) {
 		weston_log("webos-shell: no picture for the cursor\n");
 		return;
 	}
-	image = arrow->images[0];
-	cursor->hotspot_x = image->hotspot_x;
-	cursor->hotspot_y = image->hotspot_y;
-
 	cursor->client_surface =
 		wl_compositor_create_surface(client->compositor);
 	nothing = wl_compositor_create_region(client->compositor);
 	wl_surface_set_input_region(cursor->client_surface, nothing);
 	wl_region_destroy(nothing);
-	wl_surface_attach(cursor->client_surface,
-			  wl_cursor_image_get_buffer(image), 0, 0);
-	wl_surface_damage(cursor->client_surface, 0, 0, image->width,
-			  image->height);
-	wl_surface_commit(cursor->client_surface);
+	attach_picture(cursor, "left_ptr");
+}
+
+static const char *
+current_picture(struct webos_cursor *cursor)
+{
+	return cursor->over ? cursor->over :
+	       cursor->base ? cursor->base : "left_ptr";
+}
+
+/*
+ * over false: the picture of the theme, by its name, in place of the arrow
+ * where apps have the arrow; NULL for the arrow again.
+ * over true: the picture over every app, until it is set to NULL.
+ * Returns -1 if the theme has no such picture.
+ */
+int
+webos_cursor_set(struct webos_shell *shell, const char *name, bool over)
+{
+	struct webos_cursor *cursor = shell->cursor;
+	char *copy = NULL;
+
+	if (!cursor || !cursor->theme)
+		return -1;
+	if (name && (!wl_cursor_theme_get_cursor(cursor->theme, name) ||
+		     !(copy = strdup(name))))
+		return -1;
+	if (over) {
+		free(cursor->over);
+		cursor->over = copy;
+	} else {
+		free(cursor->base);
+		cursor->base = copy;
+	}
+	cursor->forced = cursor->over != NULL;
+	attach_picture(cursor, current_picture(cursor));
+	update_later(cursor);
+	return 0;
 }
 
 static void
@@ -129,10 +190,10 @@ update_pointer(struct webos_cursor *cursor, struct webos_seat *seat,
 				   focus;
 		int x = pointer->hotspot.c.x, y = pointer->hotspot.c.y;
 		bool blank = x == HOTSPOT_BLANK && y == HOTSPOT_BLANK;
-		bool shown = own && !blank &&
+		bool shown = own && !blank && !cursor->forced &&
 			     !(x == HOTSPOT_ARROW && y == HOTSPOT_ARROW);
 
-		arrow = !own || !(blank || shown);
+		arrow = cursor->forced || !own || !(blank || shown);
 		if (!shown)
 			weston_view_move_to_layer(sprite, NULL);
 		else if (weston_surface_is_mapped(sprite->surface) &&
@@ -381,6 +442,8 @@ webos_cursor_fini(struct webos_shell *shell)
 		wl_cursor_theme_destroy(cursor->theme);
 	if (cursor->client_surface)
 		wl_surface_destroy(cursor->client_surface);
+	free(cursor->base);
+	free(cursor->over);
 	shell->cursor = NULL;
 	free(cursor);
 }

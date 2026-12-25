@@ -330,6 +330,8 @@ void
 webos_cursor_watch(struct webos_seat *seat);
 void
 webos_cursor_unwatch(struct webos_seat *seat);
+int
+webos_cursor_set(struct webos_shell *shell, const char *name, bool over);
 
 /* luna.c, or no-luna.c */
 int

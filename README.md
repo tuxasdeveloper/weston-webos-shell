@@ -16,7 +16,7 @@ with the Weston project.
 |---|---|
 | webOS protocols | `wl_webos_shell`, `wl_webos_foreign` (video windows), `wl_webos_surface_group_compositor`, `wl_webos_input_manager`, `wl_webos_tablet`, and text input for apps and the on-screen keyboard |
 | Standard shells | `wl_shell`, which Weston no longer has, and `xdg-shell` through libweston |
-| Luna service | `getForegroundAppInfo`, `captureCompositorOutput`, `setAppMirroring`, `getAppMirroring` |
+| Luna service | `getForegroundAppInfo`, `captureCompositorOutput`, `setAppMirroring`, `getAppMirroring`, `setCursor` |
 | Window behaviour | Window types and their stacking, Home and Settings keys, edge gestures, the webOS cursor rules, frame callbacks for hidden windows |
 | Startup | The ready files, the `lsm-ready` event and the systemd notification that the rest of webOS waits for |
 

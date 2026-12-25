@@ -25,6 +25,7 @@
 #define SERVICE_NAME "com.webos.surfacemanager"
 #define FOREGROUND "getForegroundAppInfo"
 #define MIRRORING "getAppMirroring"
+#define CURSOR "setCursor"
 #define RETRY_MS 1000
 
 struct webos_luna {
@@ -36,6 +37,8 @@ struct webos_luna {
 	struct wl_event_source *foreground_check;
 	/* The apps and displays that subscribers were told about. */
 	char *foreground;
+	/* The call of setCursor whose picture is shown, while it is subscribed */
+	LSMessage *cursor_call;
 };
 
 static void
@@ -327,6 +330,87 @@ get_app_mirroring(LSHandle *handle, LSMessage *message, void *data)
 	return true;
 }
 
+/* The cursor */
+
+/*
+ * setCursor {"cursor": "<name>"} puts that picture of the cursor theme in
+ * place of the arrow, for every app that has the arrow: a setting. "default"
+ * is the arrow again.
+ *
+ * setCursor {"cursor": "<name>", "subscribe": true} shows the picture over
+ * every app, whatever cursor the app set, for as long as the call is
+ * subscribed: a service that moves the pointer for something else than a
+ * mouse shows the user so. It ends when the caller cancels the call, or goes,
+ * or calls again with "default". A later call takes the place of the earlier
+ * one.
+ */
+static void
+drop_cursor_call(struct webos_luna *luna)
+{
+	if (luna->cursor_call) {
+		LSMessageUnref(luna->cursor_call);
+		luna->cursor_call = NULL;
+	}
+}
+
+static bool
+set_cursor(LSHandle *handle, LSMessage *message, void *data)
+{
+	struct webos_luna *luna = data;
+	jvalue_ref params = parse(handle, message), value = NULL;
+	bool over = LSMessageIsSubscription(message), fallback;
+	raw_buffer name;
+	char *copy;
+	int failed;
+
+	if (!params)
+		return true;
+	if (!jobject_get_exists(params, j_cstr_to_buffer("cursor"), &value) ||
+	    !jis_string(value)) {
+		j_release(&params);
+		reply_error(handle, message, 1, "ERR_INVALID_COMMAND");
+		return true;
+	}
+	name = jstring_get_fast(value);
+	copy = strndup(name.m_str, name.m_len);
+	j_release(&params);
+	if (!copy) {
+		reply_error(handle, message, 10, "INTERNAL_ERROR");
+		return true;
+	}
+	fallback = !strcmp(copy, "default");
+	failed = webos_cursor_set(luna->shell, fallback ? NULL : copy, over);
+	free(copy);
+	if (failed < 0) {
+		reply_error(handle, message, 3, "ERR_UNKNOWN_CURSOR");
+		return true;
+	}
+	if (over) {
+		drop_cursor_call(luna);
+		if (!fallback) {
+			luna->cursor_call = message;
+			LSMessageRef(message);
+		}
+	}
+	reply_and_subscribe(handle, message, CURSOR, jobject_create());
+	return true;
+}
+
+/* A subscription went: the caller cancelled it, or left the bus. */
+static bool
+handle_cancel(LSHandle *handle, LSMessage *message, void *data)
+{
+	struct webos_luna *luna = data;
+
+	if (luna->cursor_call &&
+	    !strcmp(LSMessageGetUniqueToken(message),
+		    LSMessageGetUniqueToken(luna->cursor_call))) {
+		drop_cursor_call(luna);
+		webos_cursor_set(luna->shell, NULL, true);
+	}
+	return true;
+}
+
 /* Pictures */
 
 struct capture_call {
@@ -579,6 +663,7 @@ static LSMethod methods[] = {
 	  LUNA_METHOD_FLAGS_NONE },
 	{ "setAppMirroring", set_app_mirroring, LUNA_METHOD_FLAGS_NONE },
 	{ MIRRORING, get_app_mirroring, LUNA_METHOD_FLAGS_NONE },
+	{ CURSOR, set_cursor, LUNA_METHOD_FLAGS_NONE },
 	{ NULL, NULL, LUNA_METHOD_FLAGS_NONE },
 };
 
@@ -593,6 +678,8 @@ connect_to_hub(void *data)
 	    LSRegisterCategory(luna->handle, "/", methods, NULL, NULL,
 			       &error) &&
 	    LSCategorySetData(luna->handle, "/", luna, &error) &&
+	    LSSubscriptionSetCancelFunction(luna->handle, handle_cancel, luna,
+					    &error) &&
 	    LSGmainContextAttach(luna->handle,
 				 webos_glib_loop_context(luna->loop),
 				 &error)) {
@@ -647,6 +734,7 @@ webos_luna_fini(struct webos_shell *shell)
 	if (luna->foreground_check)
 		wl_event_source_remove(luna->foreground_check);
 	wl_event_source_remove(luna->retry);
+	drop_cursor_call(luna);
 	LSErrorInit(&error);
 	if (luna->handle && !LSUnregister(luna->handle, &error))
 		log_error("unregister", &error);
