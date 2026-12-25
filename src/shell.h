@@ -150,6 +150,7 @@ struct webos_seat {
 	struct wl_listener pointer_motion;
 	struct wl_listener pointer_destroy;
 	struct wl_listener sprite_commit;
+	struct wl_listener sprite_destroy;
 	/* The arrow of the system on this seat. */
 	struct weston_view *arrow;
 };

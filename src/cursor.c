@@ -16,6 +16,7 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <wayland-client.h>
 #include <wayland-cursor.h>
@@ -170,6 +171,16 @@ show_arrow(struct webos_cursor *cursor, struct webos_seat *seat,
 		&cursor->shell->compositor->cursor_layer.view_list);
 }
 
+/* The listeners on the surface that an app gave as its cursor */
+static void
+unwatch_sprite(struct webos_seat *seat)
+{
+	wl_list_remove(&seat->sprite_commit.link);
+	wl_list_init(&seat->sprite_commit.link);
+	wl_list_remove(&seat->sprite_destroy.link);
+	wl_list_init(&seat->sprite_destroy.link);
+}
+
 static void
 update_pointer(struct webos_cursor *cursor, struct webos_seat *seat,
 	       struct weston_pointer *pointer)
@@ -178,8 +189,7 @@ update_pointer(struct webos_cursor *cursor, struct webos_seat *seat,
 	struct wl_client *focus = NULL;
 	bool arrow = true;
 
-	wl_list_remove(&seat->sprite_commit.link);
-	wl_list_init(&seat->sprite_commit.link);
+	unwatch_sprite(seat);
 
 	if (pointer->focus && pointer->focus->surface->resource)
 		focus = wl_resource_get_client(
@@ -204,6 +214,8 @@ update_pointer(struct webos_cursor *cursor, struct webos_seat *seat,
 		/* The first picture makes libweston show the surface. */
 		wl_signal_add(&sprite->surface->commit_signal,
 			      &seat->sprite_commit);
+		wl_signal_add(&sprite->surface->destroy_signal,
+			      &seat->sprite_destroy);
 	}
 	if (arrow)
 		show_arrow(cursor, seat, pointer);
@@ -267,6 +279,17 @@ handle_sprite_commit(struct wl_listener *listener, void *data)
 	update_later(seat->shell->cursor);
 }
 
+/* The app left, or destroyed the surface: no listener may stay on it. */
+static void
+handle_sprite_destroy(struct wl_listener *listener, void *data)
+{
+	struct webos_seat *seat =
+		wl_container_of(listener, seat, sprite_destroy);
+
+	unwatch_sprite(seat);
+	update_later(seat->shell->cursor);
+}
+
 /*
  * Qt apps, the on-screen keyboard among them, take no notice of the position
  * that comes with the enter event, and would take a click for one at the place
@@ -280,7 +303,8 @@ send_position(struct weston_pointer *pointer)
 
 	if (!pointer->focus_client)
 		return;
-	weston_compositor_get_time(&now);
+	/* The clock of the input events */
+	clock_gettime(CLOCK_MONOTONIC, &now);
 	wl_resource_for_each(resource,
 			     &pointer->focus_client->pointer_resources) {
 		wl_pointer_send_motion(resource,
@@ -335,6 +359,8 @@ webos_cursor_watch(struct webos_seat *seat)
 		seat->pointer = pointer;
 		seat->sprite_commit.notify = handle_sprite_commit;
 		wl_list_init(&seat->sprite_commit.link);
+		seat->sprite_destroy.notify = handle_sprite_destroy;
+		wl_list_init(&seat->sprite_destroy.link);
 		seat->pointer_focus.notify = handle_focus;
 		wl_signal_add(&pointer->focus_signal, &seat->pointer_focus);
 		seat->pointer_motion.notify = handle_motion;
@@ -350,7 +376,7 @@ void
 webos_cursor_unwatch(struct webos_seat *seat)
 {
 	if (seat->pointer) {
-		wl_list_remove(&seat->sprite_commit.link);
+		unwatch_sprite(seat);
 		wl_list_remove(&seat->pointer_focus.link);
 		wl_list_remove(&seat->pointer_motion.link);
 		wl_list_remove(&seat->pointer_destroy.link);
